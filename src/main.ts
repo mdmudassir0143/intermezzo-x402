@@ -3,9 +3,11 @@ import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module';
 import 'source-map-support/register';
-import { BadRequestException, ValidationPipe } from '@nestjs/common';
+import { BadRequestException, Logger, ValidationPipe } from '@nestjs/common';
 import { ExceptionsFilter } from './exception.filter';
 import { LoggingInterceptor } from './logging.interceptor';
+import { ConfigService } from '@nestjs/config';
+import { buildWeatherMiddleware } from './x402/x402-resource.middleware';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
@@ -43,6 +45,25 @@ async function bootstrap() {
     .build();
   const document = SwaggerModule.createDocument(app, options, {});
   SwaggerModule.setup('docs', app, document);
+
+  // x402 — sample protected resource. Skipped when X402_PAY_TO is unset.
+  const config = app.get(ConfigService);
+  const payTo = config.get<string>('X402_PAY_TO');
+  if (payTo) {
+    const x402 = buildWeatherMiddleware({
+      payTo,
+      facilitatorUrl:
+        config.get<string>('X402_FACILITATOR_URL') ?? 'https://facilitator.goplausible.xyz',
+    });
+    const expressApp = app.getHttpAdapter().getInstance();
+    expressApp.get('/weather', x402, (_req: any, res: any) => {
+      res.json({
+        report: { weather: 'sunny', temperature: 70, timestamp: new Date().toISOString() },
+      });
+    });
+  } else {
+    new Logger('bootstrap').warn('X402_PAY_TO not set — /weather route not registered');
+  }
 
   await app.listen(3000);
 }
